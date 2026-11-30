@@ -4,6 +4,7 @@ import csv
 import hashlib
 import io
 import json
+import re
 import unicodedata
 from collections import Counter, defaultdict
 from datetime import date
@@ -12,6 +13,9 @@ from difflib import SequenceMatcher
 
 VERSION = "1.0.0"
 MAX_CSV_BYTES = 5_000_000
+# date.fromisoformat (3.11+) also accepts 20260105 and 2026-W02-1. Duplicate detection and
+# entry date checks compare the date text, so only the canonical form is allowed.
+ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 SCHEMAS = {
     "bank": ("id", "date", "party", "currency", "amount", "reference", "description"),
     "invoices": ("id", "date", "party", "currency", "amount", "description"),
@@ -76,6 +80,8 @@ def parse_csv(text, kind):
             raise ValueError(f"{kind} line {line}: empty or duplicate id")
         seen.add(row["id"])
         try:
+            if not ISO_DATE.fullmatch(row["date"]):
+                raise ValueError(row["date"])
             date.fromisoformat(row["date"])
         except ValueError as exc:
             raise ValueError(f"{kind} line {line}: use ISO date YYYY-MM-DD") from exc
