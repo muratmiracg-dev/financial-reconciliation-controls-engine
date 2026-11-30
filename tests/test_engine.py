@@ -162,6 +162,24 @@ class EngineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_csv(edit(self.d["bank"], date="2026-02-30"), "bank")
 
+    def test_non_canonical_iso_dates_are_rejected(self):
+        # Python 3.11+ fromisoformat accepts these, but duplicate detection compares the
+        # date text: a re-keyed copy dated 20260105 escaped DUPLICATE_SUSPECT.
+        for value in ("20260105", "2026-W02-1", "2026-005", "2026-01-05T00:00", "２０２６-01-05"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "YYYY-MM-DD"):
+                parse_csv(edit(self.d["bank"], date=value), "bank")
+
+    def test_reformatted_duplicate_bank_row_cannot_bypass_quarantine(self):
+        rows = list(csv.DictReader(io.StringIO(self.d["bank"])))
+        copy = dict(rows[0], id=rows[0]["id"] + "-DUP", date=rows[0]["date"].replace("-", ""))
+        out = io.StringIO()
+        writer = csv.DictWriter(out, fieldnames=rows[0])
+        writer.writeheader()
+        writer.writerows(rows + [copy])
+        self.d["bank"] = out.getvalue()
+        with self.assertRaisesRegex(ValueError, "YYYY-MM-DD"):
+            self.run_engine()
+
     def test_duplicate_id_rejected(self):
         with self.assertRaises(ValueError):
             parse_csv(self.d["bank"] + self.d["bank"].splitlines()[1] + "\n", "bank")
