@@ -4,6 +4,7 @@ import csv
 import hashlib
 import io
 import json
+import math
 import re
 import unicodedata
 from collections import Counter, defaultdict
@@ -125,25 +126,13 @@ def reconcile(bank_csv, invoices_csv, journal_csv, days=45, tolerance=1):
 
     # Quarantine all members of suspected duplicate pairs, never pick one silently.
     duplicate = set()
-    for kind in ("bank", "invoices", "journal"):
+    for kind in ("bank", "invoices"):
         buckets = defaultdict(list)
         for r in data[kind]:
             fields = (
                 ("date", "party", "currency", "amount", "reference", "description")
                 if kind == "bank"
-                else (
-                    ("date", "party", "currency", "amount", "description")
-                    if kind == "invoices"
-                    else (
-                        "entry_id",
-                        "date",
-                        "bank_id",
-                        "account",
-                        "currency",
-                        "debit",
-                        "credit",
-                    )
-                )
+                else ("date", "party", "currency", "amount", "description")
             )
             buckets[tuple(r[k] for k in fields)].append(r["id"])
         for ids in buckets.values():
@@ -158,6 +147,25 @@ def reconcile(bank_csv, invoices_csv, journal_csv, days=45, tolerance=1):
     entries = defaultdict(list)
     for r in journal:
         entries[r["entry_id"]].append(r)
+    # Journal lines carry no invoice reference, so identical lines inside one entry are
+    # normal (one receipt clearing two equal invoices posts two equal AR credits). Only an
+    # entry whose every line repeats the same number of times (k >= 2 full copies) is a
+    # re-imported duplicate; a partial repeat unbalances the entry or the BANK total and is
+    # caught by UNBALANCED_ENTRY / LEDGER_MISMATCH instead.
+    journal_fields = ("date", "bank_id", "account", "currency", "debit", "credit")
+    for eid, lines in entries.items():
+        copies = defaultdict(list)
+        for r in lines:
+            copies[tuple(r[k] for k in journal_fields)].append(r["id"])
+        if len(lines) > 1 and math.gcd(*(len(ids) for ids in copies.values())) > 1:
+            ids = [r["id"] for r in lines]
+            duplicate.update(("journal", x) for x in ids)
+            issue(
+                "DUPLICATE_SUSPECT",
+                "journal",
+                ids,
+                f"Entry {eid}: every line repeats; all members quarantined",
+            )
     bad_entries = set()
     for eid, lines in entries.items():
         balances = defaultdict(int)

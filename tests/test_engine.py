@@ -180,6 +180,51 @@ class EngineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "YYYY-MM-DD"):
             self.run_engine()
 
+    def test_equal_lines_in_one_entry_are_not_duplicates(self):
+        # One receipt clearing two equal invoices posts two identical AR credits in the
+        # same entry. Those lines were quarantined as duplicates, which forced a valid
+        # split payment into LEDGER_MISMATCH review.
+        bank = (
+            "id,date,party,currency,amount,reference,description\n"
+            "B1,2026-01-10,Acme,TRY,200.00,I1;I2,two invoices\n"
+        )
+        invoices = (
+            "id,date,party,currency,amount,description\n"
+            "I1,2026-01-01,Acme,TRY,100.00,January fee\n"
+            "I2,2026-01-02,Acme,TRY,100.00,February fee\n"
+        )
+        journal = (
+            "id,entry_id,date,bank_id,account,currency,debit,credit\n"
+            "J1,E1,2026-01-10,B1,BANK,TRY,200.00,0\n"
+            "J2,E1,2026-01-10,B1,AR,TRY,0,100.00\n"
+            "J3,E1,2026-01-10,B1,AR,TRY,0,100.00\n"
+        )
+        r = reconcile(bank, invoices, journal)
+        self.assertEqual([g["status"] for g in r["groups"]], ["MATCHED"])
+        self.assertEqual(r["issues"], [])
+
+    def test_fully_repeated_journal_entry_is_quarantined(self):
+        bank = (
+            "id,date,party,currency,amount,reference,description\n"
+            "B1,2026-01-10,Acme,TRY,100.00,I1,payment\n"
+        )
+        invoices = (
+            "id,date,party,currency,amount,description\n"
+            "I1,2026-01-01,Acme,TRY,100.00,January fee\n"
+        )
+        journal = (
+            "id,entry_id,date,bank_id,account,currency,debit,credit\n"
+            "J1,E1,2026-01-10,B1,BANK,TRY,100.00,0\n"
+            "J2,E1,2026-01-10,B1,AR,TRY,0,100.00\n"
+            "J3,E1,2026-01-10,B1,BANK,TRY,100.00,0\n"
+            "J4,E1,2026-01-10,B1,AR,TRY,0,100.00\n"
+        )
+        r = reconcile(bank, invoices, journal)
+        duplicates = [i for i in r["issues"] if i["code"] == "DUPLICATE_SUSPECT"]
+        self.assertEqual([i["ids"] for i in duplicates], [["J1", "J2", "J3", "J4"]])
+        self.assertEqual(r["groups"][0]["status"], "REVIEW")
+        self.assertIn("LEDGER_MISMATCH", r["groups"][0]["flags"])
+
     def test_duplicate_id_rejected(self):
         with self.assertRaises(ValueError):
             parse_csv(self.d["bank"] + self.d["bank"].splitlines()[1] + "\n", "bank")
