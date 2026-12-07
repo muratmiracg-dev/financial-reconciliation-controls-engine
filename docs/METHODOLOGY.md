@@ -9,7 +9,12 @@ VAT calculation, ERP posting, bank connection or legal compliance certification.
 
 ## Order of operations
 1. Validate exact CSV schemas, unique IDs, ISO dates, finite two-decimal amounts.
-2. Quarantine suspected business duplicates; retain both records as evidence.
+2. Quarantine suspected business duplicates; retain both records as evidence. Bank and
+   invoice rows are duplicates when their business fields match. Journal lines carry no
+   invoice reference, so equal lines inside one entry are normal (one receipt clearing two
+   equal invoices posts two equal AR credits); a journal entry is a duplicate only when every
+   one of its lines repeats the same number of times. A partial repeat unbalances the entry or
+   the linked `BANK` total and is reported by steps 3 and 4.
 3. Check each journal entry balances separately in every currency.
 4. Compare linked `BANK` ledger debit-minus-credit to each bank movement, exactly.
 5. Form connected components using explicit invoice references. A bank reference
